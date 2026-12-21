@@ -29,23 +29,30 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK platform & build-tools
+      - name: Locate preinstalled Android SDK
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null
-          echo "ANDROID_SDK=$ANDROID_SDK_ROOT"
-          ls "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2"
+          # ubuntu-latest 已预装 Android SDK，无需 setup-android action。
+          export ANDROID_SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_SDK=$ANDROID_SDK" >> "$GITHUB_ENV"
+          echo "SDK 路径: $ANDROID_SDK"
+          # 确认 platform 34 / build-tools 34.0.0 是否预装，缺失则按需装。
+          if [ ! -f "$ANDROID_SDK/platforms/android-34/android.jar" ] || [ ! -x "$ANDROID_SDK/build-tools/34.0.0/aapt2" ]; then
+            echo "预装组件不全，补装..."
+            yes | "$ANDROID_SDK/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
+          fi
+          test -x "$ANDROID_SDK/build-tools/34.0.0/aapt2" || { echo "缺少 aapt2"; exit 1; }
+          test -f "$ANDROID_SDK/platforms/android-34/android.jar" || { echo "缺少 android.jar"; exit 1; }
+          echo "SDK 组件齐全"
 
       - name: Build probe APK
         run: |
-          ANDROID_SDK="$ANDROID_SDK_ROOT" bash build.sh dist/WfdProbe.apk
+          bash build.sh dist/WfdProbe.apk
 
       - name: Verify APK
         run: |
           set -e
-          "$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner" verify dist/WfdProbe.apk
+          "$ANDROID_SDK/build-tools/34.0.0/apksigner" verify dist/WfdProbe.apk
           unzip -l dist/WfdProbe.apk | grep classes.dex
           ls -lh dist/WfdProbe.apk
 
