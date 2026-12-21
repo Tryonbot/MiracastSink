@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
     private String doProbe() {
         sb = new StringBuilder();
         line("===== Miracast 接收端能力探测 =====");
-        line("探测版本: v2 (修复 initialize Looper 空指针 + 独立检查 setWfdInfo 方法)");
+        line("探测版本: v3 (setWfdInfo 改三参数正确签名 + dump 全签名 + 检查 sink 栈)");
         line("时间: " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date()));
         line("");
 
@@ -131,6 +131,21 @@ public class MainActivity extends Activity {
         probeHiddenMethod(mgr, "getWfdInfo", WifiP2pManager.class);
         line("");
 
+        // 9. 系统 WFD sink 协议栈关键类（决定系统层有没有接收能力）
+        sec("9. 系统 WFD sink 协议栈");
+        probeClass("android.hardware.display.WifiDisplay");
+        probeClass("android.hardware.display.WifiDisplayStatus");
+        probeClass("android.media.RemoteDisplay");
+        probeClass("com.android.server.display.WifiDisplayAdapter");
+        probeClass("android.net.wifi.WifiManager");
+        try {
+            boolean wfdFeature = getPackageManager().hasSystemFeature("android.software.wifi_display");
+            line("FEATURE_WIFI_DISPLAY(系统WFD特性): " + (wfdFeature ? "YES" : "NO"));
+        } catch (Throwable t) {
+            line("FEATURE_WIFI_DISPLAY: 读取失败");
+        }
+        line("");
+
         // 8. 系统签名 / priv-app 判断
         sec("8. 权限与签名线索");
         line("本应用 UID: " + android.os.Process.myUid() + " (系统应用通常 < 10000)");
@@ -169,12 +184,35 @@ public class MainActivity extends Activity {
             Object channel = initChannel(mgr);
             if (channel == null) { line("setWfdInfo: 无法获取 Channel，跳过"); return; }
 
-            Method setWfdInfo = WifiP2pManager.class.getDeclaredMethod(
-                    "setWfdInfo", WifiP2pManager.Channel.class, wfdInfoClass);
+            // Android 14(API34)+ 正确签名为三参数：(Channel, WifiP2pWfdInfo, ActionListener)
+            // 先 dump 出真实存在的全部重载签名，Signature 一目了然，不再靠猜。
+            dumpMethodSignatures("setWfdInfo");
+
+            Method setWfdInfo = null;
+            try {
+                setWfdInfo = WifiP2pManager.class.getDeclaredMethod(
+                        "setWfdInfo", WifiP2pManager.Channel.class, wfdInfoClass,
+                        WifiP2pManager.ActionListener.class);
+                line("三参数签名: 匹配成功");
+            } catch (NoSuchMethodException nsm) {
+                // 兼容旧签名 (Channel, WifiP2pWfdInfo)
+                try {
+                    setWfdInfo = WifiP2pManager.class.getDeclaredMethod(
+                            "setWfdInfo", WifiP2pManager.Channel.class, wfdInfoClass);
+                    line("两参数签名: 匹配成功(旧版)");
+                } catch (NoSuchMethodException nsm2) {
+                    line("三参数/两参数签名均不匹配 → 见上方实际签名");
+                    return;
+                }
+            }
             setWfdInfo.setAccessible(true);
             try {
-                setWfdInfo.invoke(mgr, channel, wfdInfo);
-                line("setWfdInfo 调用: >>> SUCCESS <<< （无异常，免 root 可行！）");
+                // 传 null listener：方法内部会同步做权限检查，权限不足当场抛 SecurityException
+                Object[] args = setWfdInfo.getParameterTypes().length == 3
+                        ? new Object[]{channel, wfdInfo, null}
+                        : new Object[]{channel, wfdInfo};
+                setWfdInfo.invoke(mgr, args);
+                line("setWfdInfo 调用(无 listener): 未抛异常 → 权限检查通过(异步回调未知)");
             } catch (java.lang.reflect.InvocationTargetException ite) {
                 Throwable cause = ite.getCause();
                 line("setWfdInfo 调用: 抛异常 → " + cause.getClass().getSimpleName() + ": " + cause.getMessage());
@@ -243,6 +281,39 @@ public class MainActivity extends Activity {
             line(name + "(): " + (found ? "存在" : "不存在"));
         } catch (Throwable t) {
             line(name + "(): 探测失败 " + t.getClass().getSimpleName());
+        }
+    }
+
+    /** 探测系统类是否存在（判断 sink 协议栈是否完整）。 */
+    private void probeClass(String className) {
+        try {
+            Class.forName(className);
+            line(className + ": 存在");
+        } catch (Throwable t) {
+            line(className + ": 不存在 (" + t.getClass().getSimpleName() + ")");
+        }
+    }
+
+    /** dump 指定方法名的全部重载签名，参数类型一目了然。 */
+    private void dumpMethodSignatures(String name) {
+        try {
+            Method[] ms = WifiP2pManager.class.getDeclaredMethods();
+            int n = 0;
+            for (Method m : ms) {
+                if (!m.getName().equals(name)) continue;
+                n++;
+                StringBuilder sig = new StringBuilder("    " + name + "(");
+                Class<?>[] ps = m.getParameterTypes();
+                for (int i = 0; i < ps.length; i++) {
+                    if (i > 0) sig.append(", ");
+                    sig.append(ps[i].getSimpleName());
+                }
+                sig.append(")");
+                line(sig.toString());
+            }
+            if (n == 0) line("    (无该名称方法)");
+        } catch (Throwable t) {
+            line("    签名 dump 失败: " + t);
         }
     }
 
