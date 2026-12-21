@@ -76,6 +76,7 @@ public class MainActivity extends Activity {
     private String doProbe() {
         sb = new StringBuilder();
         line("===== Miracast 接收端能力探测 =====");
+        line("探测版本: v2 (修复 initialize Looper 空指针 + 独立检查 setWfdInfo 方法)");
         line("时间: " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date()));
         line("");
 
@@ -123,8 +124,9 @@ public class MainActivity extends Activity {
         probeP2pInit(mgr);
         line("");
 
-        // 7. 隐藏 API 可达性（反射 getWfdInfo / setWfdSupport）
-        sec("7. 其它隐藏 API");
+        // 7. 隐藏 API 可达性（反射查方法是否存在，独立于 Channel）
+        sec("7. 其它隐藏 API / 方法存在性");
+        probeHiddenMethod(mgr, "setWfdInfo", WifiP2pManager.class);
         probeHiddenMethod(mgr, "setWfdSupport", WifiP2pManager.class);
         probeHiddenMethod(mgr, "getWfdInfo", WifiP2pManager.class);
         line("");
@@ -208,7 +210,9 @@ public class MainActivity extends Activity {
 
     private Object initChannel(WifiP2pManager mgr) {
         try {
-            return mgr.initialize(this, null, null);
+            // 修复：initialize 的第二参数 Looper 不能为 null，否则系统内部
+            // new Handler(looper) 会对 Looper.mQueue 空指针，导致拿不到 Channel。
+            return mgr.initialize(getApplicationContext(), android.os.Looper.getMainLooper(), null);
         } catch (Throwable t) {
             line("initialize 异常: " + t.getClass().getSimpleName() + ": " + t.getMessage());
             return null;
