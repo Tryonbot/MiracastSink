@@ -1,0 +1,64 @@
+name: build WFD probe APK
+
+# 云端构建 Miracast 接收端能力探测 APK（纯应用层、零第三方依赖）。
+# 用 Android SDK 工具链直接构建（aapt2/javac/d8/apksigner），不依赖 Gradle/AGP，
+# 避免大依赖下载与版本兼容问题。产物发布到 GitHub Release。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'build.sh'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform & build-tools
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          echo "ANDROID_SDK=$ANDROID_SDK_ROOT"
+          ls "$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2"
+
+      - name: Build probe APK
+        run: |
+          ANDROID_SDK="$ANDROID_SDK_ROOT" bash build.sh dist/WfdProbe.apk
+
+      - name: Verify APK
+        run: |
+          set -e
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner" verify dist/WfdProbe.apk
+          unzip -l dist/WfdProbe.apk | grep classes.dex
+          ls -lh dist/WfdProbe.apk
+
+      - name: Publish to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG=wfd-probe
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          git tag -f "$TAG" >/dev/null 2>&1 || true
+          git push -f origin "$TAG" >/dev/null 2>&1 || true
+          gh release create "$TAG" dist/WfdProbe.apk \
+            --title "WFD 能力探测 APK" \
+            --notes "只读探测：判断未 root 手机能否免 root 做 Miracast 接收端。安装后点『开始探测』，把报告复制发回。临时签名，需卸载旧版安装。"
+          echo "Release: https://github.com/Tryonbot/MiracastSink/releases/tag/$TAG"

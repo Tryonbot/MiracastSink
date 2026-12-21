@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WFD 能力探测</string>
+    <string name="probe_button">开始探测</string>
+    <string name="copy_button">复制报告</string>
+    <string name="hint">只读探测，不修改系统。结果决定能否免 root 做 Miracast 接收端。</string>
+    <string name="running">探测中…</string>
+</resources>
